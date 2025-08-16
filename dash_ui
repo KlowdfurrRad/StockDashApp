@@ -1,0 +1,205 @@
+import dash
+from dash import dcc, html, Input, Output
+import yfinance as yf
+import pandas as pd
+import plotly.graph_objs as go
+from datetime import datetime, timedelta
+import dash_bootstrap_components as dbc # Import dash_bootstrap_components
+
+# Initialize app
+app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
+server = app.server  # For deployment (e.g., Heroku)
+
+app.layout = html.Div(
+        [
+            html.Link(
+                rel="stylesheet",
+                href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css",
+            ),
+            # ... rest of your layout ...
+            html.H1(
+            "Stock Price Dashboard", className="text-center mb-4 display-4"
+        ),  # Centered heading with margin & large display
+        html.Label("Select a stock:", className="font-weight-bold"),  # Bold label
+        dcc.Dropdown(
+            id="ticker-dropdown",
+            options=[
+                {"label": "Apple (AAPL)", "value": "AAPL"},
+                {"label": "Microsoft (MSFT)", "value": "MSFT"},
+                {"label": "Amazon (AMZN)", "value": "AMZN"},
+                {"label": "Tesla (TSLA)", "value": "TSLA"},
+                {"label": "Google (GOOG)", "value": "GOOG"},
+            ],
+            value="AAPL",
+            clearable=False,
+            className="mb-3",  # Add margin below the dropdown
+        ),
+        html.Label("Select date range:", className="font-weight-bold"),
+        dcc.DatePickerRange(
+            id="date-range",
+            start_date=(datetime.today() - timedelta(days=30)).date(),
+            end_date=datetime.today().date(),
+            display_format="YYYY-MM-DD",
+            className="mb-3",  # Add margin below the date picker
+        ),
+        html.Div([
+        html.Label(
+            "Select time aggregation:", className="font-weight-bold"
+        ),  # Bold label for time aggregation
+        dcc.Dropdown(
+            id="time-agg-dropdown",
+            options=[
+            {"label": "1 Minute", "value": "1m"},
+            {"label": "5 Minutes", "value": "5m"},
+            {"label": "15 Minutes", "value": "15m"},
+            {"label": "30 Minutes", "value": "30m"},
+            {"label": "1 Hour", "value": "60m"},
+            {"label": "4 Hours", "value": "4h"},
+            {"label": "1 Day", "value": "1d"},
+            {"label": "5 Days", "value": "5d"},
+            {"label": "1 Week", "value": "1wk"},
+            {"label": "1 Month", "value": "1mo"},
+            {"label": "3 Months", "value": "3mo"}
+            ],
+            value="1Min",
+            clearable=False,
+            className="mb-3",  # Add margin below the dropdown
+        )
+        ]),
+        
+        html.Label("Select technical indicator:", className="font-weight-bold"),  # Bold label for technical indicator
+        dcc.Dropdown(
+            id="indicator-dropdown",
+            options=[
+                {"label": "None", "value": "none"},
+                {"label": "SMA (Simple Moving Average)", "value": "SMA"},
+                {"label": "EMA (Exponential Moving Average)", "value": "EMA"},
+                {"label": "RSI (Relative Strength Index)", "value": "RSI"},
+                {"label": "MACD (Moving Average Convergence Divergence)", "value": "MACD"},
+            ],
+            value="none",
+            clearable=False,
+            className="mb-3",  # Add margin below the dropdown
+        ),
+        
+        # Remove button
+        html.Button("Learn about Indicator", id="open-indicator-info", className="btn btn-info mt-2"),  # Button to open the modal
+        dbc.Modal(
+        [
+            dbc.ModalHeader("Indicator Information"),
+            dbc.ModalBody(id="indicator-info-body"),  # Placeholder for indicator description
+            dbc.ModalFooter(dbc.Button("Close", id="close-indicator-info", className="ml-auto")),  # Button to close the modal
+        ],
+        id="indicator-info-modal",
+        is_open=False,
+        ),
+
+        dcc.Graph(id="price-chart"),
+        dcc.Graph(id="indicator-chart"),
+        html.H3("Historical Data Table", className="mt-4"),  # Heading with margin
+        html.Div(id="data-table"),
+        ]
+)
+
+# Callbacks
+@app.callback(
+    [Output("price-chart", "figure"),
+     Output("indicator-chart", "figure"),
+     Output("data-table", "children"),
+     Output("indicator-info-modal", "is_open"),
+     Output("indicator-info-body", "children")],
+    [Input("ticker-dropdown", "value"),
+     Input("date-range", "start_date"),
+     Input("date-range", "end_date"),
+     Input("time-agg-dropdown", "value"),
+     Input("indicator-dropdown", "value"),
+     Input("open-indicator-info", "n_clicks"),
+     Input("close-indicator-info", "n_clicks")],
+     prevent_initial_call=True
+)
+def update_graph(selected_ticker, start_date, end_date, selected_agg, selected_indicator, open_clicks, close_clicks):
+    ctx = dash.callback_context
+    triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''
+
+    df = yf.download(selected_ticker, start=start_date, end=end_date, interval=selected_agg)
+    df.columns = df.columns.droplevel(1)
+
+    fig = go.Figure()
+    fig.add_trace(go.Candlestick(
+        x=df.index,
+        open=df['Open'], high=df['High'],
+        low=df['Low'], close=df['Close'],
+        name='Price'
+    ))
+
+    fig1 = go.Figure()
+
+    # Add technical indicators
+    if selected_indicator == 'SMA':
+        df['SMA'] = df['Close'].rolling(window=20).mean() # Example window size 20
+        fig.add_trace(go.Scatter(x=df.index, y=df['SMA'], name='SMA'))
+    elif selected_indicator == 'EMA':
+        df['EMA'] = df['Close'].ewm(span=20, adjust=False).mean()
+        fig.add_trace(go.Scatter(x=df.index, y=df['EMA'], name='EMA'))
+    elif selected_indicator == 'RSI':
+        delta = df['Close'].diff()
+        gain = (delta.where(delta > 0, 0)).fillna(0)
+        loss = (-delta.where(delta < 0, 0)).fillna(0)
+        avg_gain = gain.rolling(window=14).mean()
+        avg_loss = loss.rolling(window=14).mean()
+        rs = avg_gain / avg_loss
+        df['RSI'] = 100 - (100 / (1 + rs))
+        fig1.add_trace(go.Scatter(x=df.index, y=df['RSI'], name='RSI'))
+    elif selected_indicator == 'MACD':
+        ema_12 = df['Close'].ewm(span=12, adjust=False).mean()
+        ema_26 = df['Close'].ewm(span=26, adjust=False).mean()
+        macd = ema_12 - ema_26
+        signal = macd.ewm(span=9, adjust=False).mean()
+        fig1.add_trace(go.Scatter(x=df.index, y=macd, name='MACD'))
+        fig1.add_trace(go.Scatter(x=df.index, y=signal, name='Signal'))
+
+    fig.update_layout(
+        title=f"{selected_ticker} Stock Price ({selected_agg} Intervals)",
+        xaxis_rangeslider_visible=False
+    )
+    
+    fig1.update_layout(
+        title=f"Selected Indicator: {selected_indicator}",
+        xaxis_rangeslider_visible=False
+    )
+
+    # Create table as HTML
+    table = dbc.Table.from_dataframe(
+        df.tail(10),
+        striped=True,
+        bordered=True,
+        hover=True,
+        responsive=True,
+        size="sm" # Use a smaller table size
+    )
+    
+    # Modal logic
+    if triggered_id == 'open-indicator-info':
+        is_open = True
+    elif triggered_id == 'close-indicator-info':
+        is_open = False
+    else:
+        is_open = False
+
+    info_text = ""
+    if selected_indicator == 'sma':
+        info_text = "The Simple Moving Average (SMA) is a basic average of a stock's price over a specified period. It smooths out price volatility."
+    elif selected_indicator == 'ema':
+        info_text = "The Exponential Moving Average (EMA) is similar to SMA but gives more weight to recent prices."
+    elif selected_indicator == 'rsi':
+        info_text = "The Relative Strength Index (RSI) is a momentum indicator that measures the magnitude of recent price changes to evaluate overbought or oversold conditions."
+    elif selected_indicator == 'macd':
+        info_text = "The Moving Average Convergence Divergence (MACD) is a trend-following momentum indicator that shows the relationship between two moving averages of a security's price."
+    
+    return fig, fig1, table, is_open, info_text
+
+
+
+# Run app
+if __name__ == "__main__":
+    app.run(debug=True)
